@@ -20,6 +20,7 @@ Bot musik & perintah deterministik berbasis Rust untuk server Minecraft Java den
   - Jika `status` dimasukkan ke `owner_global_commands`, balasan `!status` tetap tidak membocorkan koordinat bot.
 - **Kontrol musik pemain sekitar (`allow_nearby_music_commands`):** default `false`. Jika diaktifkan, pemain non-owner di dalam radius `command_max_distance` hanya dapat memakai perintah musik dasar (`!play`, `!queue`, `!skip`, `!pause`, `!resume`, `!stop`, `!vol`). Perintah grup, gerak, chat, dan sistem selalu wajib UUID `owners`.
 - **Mode offline aman:** perintah gerak dan `!say` dinonaktifkan secara default di offline-mode (`allow_unsafe_offline_commands = false`).
+- **Auto login/register plugin auth server (`[servers.<nama>.auth_plugin]`):** mendukung server dengan plugin auth (AuthMe, nLogin, LibreLogin, LoginSecurity, dll.) lewat `/login` dan `/register`. Password disarankan lewat `password_env` dan selalu disamarkan dari log (`<redacted>`). Bot hanya merespons pesan sistem server (bukan chat/whisper pemain) agar tidak bisa di-spoof.
 
 ## Prasyarat
 

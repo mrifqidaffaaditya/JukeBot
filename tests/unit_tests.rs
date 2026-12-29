@@ -7,16 +7,19 @@ use jukebot::assistant::permission::{
 };
 use jukebot::audio::decode::resolve_track_path;
 use jukebot::audio::player::scale_frame_volume;
+use jukebot::bot::auth_plugin::{
+    AuthPluginAction, AuthPluginHandler, AuthPluginKind, AuthPluginStatus,
+};
 use jukebot::bot::{is_permanent_disconnect_reason, reconnect_backoff_duration};
-use jukebot::config::AppConfig;
+use jukebot::config::{AppConfig, ServerAuthConfig};
 use jukebot::voice::crypto;
 use jukebot::voice::protocol::{
     FRAME_SIZE, IncomingUdpPacket, MAGIC_BYTE, OutgoingUdpPacket, PKT_AUTHENTICATE,
     PKT_AUTHENTICATE_ACK, PKT_CONNECTION_CHECK_ACK, PKT_GROUP_SOUND, PKT_KEEP_ALIVE,
     PKT_LOCATION_SOUND, PKT_MIC, PKT_PING, PKT_PLAYER_SOUND, decode_incoming_plaintext,
     decode_server_datagram, encode_client_datagram, encode_join_group_payload,
-    encode_outgoing_plaintext, parse_add_group_payload, parse_joined_group_payload,
-    read_varint, write_varint,
+    encode_outgoing_plaintext, parse_add_group_payload, parse_joined_group_payload, read_varint,
+    write_varint,
 };
 use uuid::Uuid;
 
@@ -462,11 +465,18 @@ fn command_parser_rejects_ai_and_slash_say() {
         parse_command("!", "!play song.mp3"),
         Some(BotParsedCommand::Play("song.mp3".to_owned()))
     );
-    assert_eq!(parse_command("!", "!vol 75"), Some(BotParsedCommand::Vol(75)));
+    assert_eq!(
+        parse_command("!", "!vol 75"),
+        Some(BotParsedCommand::Vol(75))
+    );
     assert_eq!(parse_command("!", "!vol 101"), None);
     assert_eq!(
         parse_command("!", "!goto 10 64 -5"),
-        Some(BotParsedCommand::Goto { x: 10, y: 64, z: -5 })
+        Some(BotParsedCommand::Goto {
+            x: 10,
+            y: 64,
+            z: -5
+        })
     );
     assert_eq!(
         parse_command("!", "!join lounge secret"),
@@ -540,7 +550,126 @@ fn reconnect_backoff_and_permanent_disconnect() {
     assert_eq!(reconnect_backoff_duration(1), Duration::from_secs(10));
     assert_eq!(reconnect_backoff_duration(2), Duration::from_secs(20));
     assert_eq!(reconnect_backoff_duration(10), Duration::from_secs(300));
-    assert!(is_permanent_disconnect_reason("You are banned from this server!"));
-    assert!(is_permanent_disconnect_reason("You are not white-listed on this server"));
+    assert!(is_permanent_disconnect_reason(
+        "You are banned from this server!"
+    ));
+    assert!(is_permanent_disconnect_reason(
+        "You are not white-listed on this server"
+    ));
     assert!(!is_permanent_disconnect_reason("Server restarting"));
+}
+
+#[test]
+fn auth_plugin_config_and_debug_redaction() {
+    let valid_auth = r#"
+active = "lokal"
+music_dir = "./music"
+owners = ["00000000-0000-0000-0000-000000000000"]
+[servers.lokal]
+address = "127.0.0.1:25565"
+auth = "offline"
+username = "JukeBot"
+voice = true
+[servers.lokal.auth_plugin]
+enabled = true
+password = "super-secret-password"
+"#;
+    let cfg = AppConfig::from_toml_str(valid_auth).expect("valid auth_plugin config");
+    let dbg = format!("{cfg:?}");
+    assert!(!dbg.contains("super-secret-password"));
+    assert!(dbg.contains("<redacted>"));
+
+    let missing_pw = valid_auth.replace("password = \"super-secret-password\"", "");
+    assert!(AppConfig::from_toml_str(&missing_pw).is_err());
+
+    let bad_cmd = valid_auth.replace(
+        "password = \"super-secret-password\"",
+        "password = \"secret\"\nlogin_command = \"login no_slash\"",
+    );
+    assert!(AppConfig::from_toml_str(&bad_cmd).is_err());
+}
+
+#[test]
+fn auth_plugin_handler_login_register_spoof_protection_and_cooldown() {
+    let cfg = ServerAuthConfig {
+        enabled: true,
+        password_env: None,
+        password: Some("rahasia123".to_owned()),
+        max_attempts: 2,
+        cooldown_ms: 5000,
+        send_on_spawn: false,
+        ..ServerAuthConfig::default()
+    };
+    let mut handler = AuthPluginHandler::new(cfg);
+    let t0 = Instant::now();
+
+    // Player chat (is_system_message = false) must NEVER trigger login/register.
+    assert_eq!(
+        handler.on_chat_message("Please /register <password> <password>", false, t0),
+        AuthPluginAction::None
+    );
+
+    // Server register prompt triggers /register with redacted Debug output.
+    match handler.on_chat_message(
+        "Silakan register menggunakan /register <password>",
+        true,
+        t0,
+    ) {
+        AuthPluginAction::SendCommand { kind, command, .. } => {
+            assert_eq!(kind, AuthPluginKind::Register);
+            assert_eq!(command.expose(), "/register rahasia123 rahasia123");
+            assert!(!format!("{command:?}").contains("rahasia123"));
+        }
+        other => panic!("expected Register command, got {other:?}"),
+    }
+
+    // Cooldown prevents immediate retry.
+    assert_eq!(
+        handler.on_chat_message(
+            "Please login using /login <password>",
+            true,
+            t0 + Duration::from_secs(1)
+        ),
+        AuthPluginAction::None
+    );
+
+    // After cooldown, login prompt triggers /login (attempt 2 of 2).
+    match handler.on_chat_message(
+        "Please login using /login <password>",
+        true,
+        t0 + Duration::from_secs(6),
+    ) {
+        AuthPluginAction::SendCommand { kind, command, .. } => {
+            assert_eq!(kind, AuthPluginKind::Login);
+            assert_eq!(command.expose(), "/login rahasia123");
+        }
+        other => panic!("expected Login command, got {other:?}"),
+    }
+
+    // Max attempts reached -> fails cleanly.
+    assert!(matches!(
+        handler.on_chat_message(
+            "Please login using /login <password>",
+            true,
+            t0 + Duration::from_secs(15),
+        ),
+        AuthPluginAction::Failed(_)
+    ));
+    assert_eq!(handler.status(), AuthPluginStatus::Failed);
+
+    // Re-spawn resets state and allows success detection.
+    assert_eq!(
+        handler.on_spawn(t0 + Duration::from_secs(20)),
+        AuthPluginAction::None
+    );
+    assert_eq!(handler.status(), AuthPluginStatus::Pending);
+    assert_eq!(
+        handler.on_chat_message(
+            "Successfully logged in!",
+            true,
+            t0 + Duration::from_secs(21)
+        ),
+        AuthPluginAction::Authenticated
+    );
+    assert!(handler.is_authenticated());
 }

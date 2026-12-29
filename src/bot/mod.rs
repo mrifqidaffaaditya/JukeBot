@@ -1,3 +1,5 @@
+pub mod auth_plugin;
+
 use std::sync::Arc;
 use std::sync::atomic::AtomicU8;
 use std::time::Duration;
@@ -86,10 +88,13 @@ pub mod azalea_runtime {
     use tracing::{info, warn};
     use uuid::Uuid;
 
+    use std::time::Instant;
+
     use crate::assistant::actions::{ActionContext, execute_command};
     use crate::assistant::commands::parse_command;
     use crate::assistant::permission::{CommandGateInput, PermissionChecker, WorldPos};
     use crate::audio::player::AudioCommand;
+    use crate::bot::auth_plugin::{AuthPluginAction, AuthPluginHandler};
     use crate::bot::{BotCommand, BotStateSnapshot, EntityLocation, reconnect_backoff_duration};
     use crate::config::{AppConfig, AuthMode};
     use crate::voice::protocol::{
@@ -105,6 +110,7 @@ pub mod azalea_runtime {
     struct BotHandlerState {
         config: Arc<AppConfig>,
         permission: Arc<tokio::sync::Mutex<PermissionChecker>>,
+        auth_plugin: Arc<tokio::sync::Mutex<AuthPluginHandler>>,
         audio_tx: mpsc::Sender<AudioCommand>,
         voice_tx: mpsc::Sender<VoiceCommand>,
         bot_cmd_tx: mpsc::Sender<BotCommand>,
@@ -191,10 +197,15 @@ pub mod azalea_runtime {
             server.auth == AuthMode::Offline,
         )));
 
+        let auth_plugin = Arc::new(tokio::sync::Mutex::new(AuthPluginHandler::new(
+            server.auth_plugin.clone(),
+        )));
+
         let groups = Arc::new(RwLock::new(HashMap::new()));
         let state = BotHandlerState {
             config: Arc::new(config),
             permission,
+            auth_plugin,
             audio_tx,
             voice_tx,
             bot_cmd_tx,
@@ -216,6 +227,29 @@ pub mod azalea_runtime {
                         st.connected = true;
                         st.dimension = Some(loc.dimension);
                         st.position = Some(loc.pos);
+                    }
+                    let spawn_action = state.auth_plugin.lock().await.on_spawn(Instant::now());
+                    match spawn_action {
+                        AuthPluginAction::SendCommand {
+                            kind,
+                            command,
+                            delay,
+                        } => {
+                            let bot_clone = bot.clone();
+                            info!(
+                                kind = kind.as_str(),
+                                delay_ms = delay.as_millis(),
+                                "Menjadwalkan perintah auth server (password disembunyikan)."
+                            );
+                            tokio::spawn(async move {
+                                tokio::time::sleep(delay).await;
+                                bot_clone.chat(command.expose());
+                            });
+                        }
+                        AuthPluginAction::Failed(reason) => {
+                            warn!(reason = %reason, "Gagal memulai auth_plugin saat spawn.");
+                        }
+                        _ => {}
                     }
                     if state
                         .config
@@ -253,16 +287,14 @@ pub mod azalea_runtime {
                                         groups_enabled = secret.groups_enabled,
                                         "Menerima secret SVC (secret disembunyikan dari log)."
                                     );
-                                    let _ = state
-                                        .voice_tx
-                                        .try_send(VoiceCommand::Connect {
-                                            host: if secret.voice_host.is_empty() {
-                                                state.server_host.clone()
-                                            } else {
-                                                secret.voice_host.clone()
-                                            },
-                                            secret,
-                                        });
+                                    let _ = state.voice_tx.try_send(VoiceCommand::Connect {
+                                        host: if secret.voice_host.is_empty() {
+                                            state.server_host.clone()
+                                        } else {
+                                            secret.voice_host.clone()
+                                        },
+                                        secret,
+                                    });
                                 }
                                 Err(err) => {
                                     warn!(error = %err, "Gagal mem-parse paket voicechat:secret");
@@ -296,7 +328,45 @@ pub mod azalea_runtime {
                     }
                 }
                 Event::Chat(chat) => {
+                    let content = chat.content();
                     let is_whisper = chat.is_whisper();
+                    // System/server messages (no sender UUID) may trigger automatic /login or /register.
+                    if chat.sender_uuid().is_none() && !is_whisper {
+                        let action = state.auth_plugin.lock().await.on_chat_message(
+                            &content,
+                            true,
+                            Instant::now(),
+                        );
+                        match action {
+                            AuthPluginAction::SendCommand {
+                                kind,
+                                command,
+                                delay,
+                            } => {
+                                let bot_clone = bot.clone();
+                                info!(
+                                    kind = kind.as_str(),
+                                    delay_ms = delay.as_millis(),
+                                    "Merespons prompt auth server (password disembunyikan)."
+                                );
+                                tokio::spawn(async move {
+                                    tokio::time::sleep(delay).await;
+                                    bot_clone.chat(command.expose());
+                                });
+                                return Ok(());
+                            }
+                            AuthPluginAction::Authenticated => {
+                                info!("Bot berhasil terautentikasi di plugin auth server.");
+                                return Ok(());
+                            }
+                            AuthPluginAction::Failed(reason) => {
+                                warn!(reason = %reason, "Autentikasi plugin server gagal.");
+                                return Ok(());
+                            }
+                            AuthPluginAction::None => {}
+                        }
+                    }
+
                     if !is_whisper && !state.config.allow_public_chat_commands {
                         return Ok(());
                     }
@@ -304,7 +374,6 @@ pub mod azalea_runtime {
                     let Some(sender_uuid) = chat.sender_uuid() else {
                         return Ok(());
                     };
-                    let content = chat.content();
                     let Some(parsed) = parse_command(&state.config.command_prefix, &content) else {
                         return Ok(());
                     };
@@ -431,7 +500,9 @@ pub async fn run_bot_loop(
             Arc::clone(&voice_state),
         ));
         let mut bot_cmd_rx = bot_cmd_rx;
-        info!("Build tanpa feature `minecraft`: hanya loop voice/audio & pengujian lokal yang aktif.");
+        info!(
+            "Build tanpa feature `minecraft`: hanya loop voice/audio & pengujian lokal yang aktif."
+        );
         loop {
             tokio::select! {
                 _ = shutdown_rx.changed() => {

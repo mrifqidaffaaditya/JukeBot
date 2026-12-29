@@ -173,9 +173,14 @@ pub enum OutgoingUdpPacket {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IncomingUdpPacket {
     /// Incoming voice audio from another player/group/location — intentionally discarded.
-    IncomingAudioDiscarded { packet_id: u8 },
+    IncomingAudioDiscarded {
+        packet_id: u8,
+    },
     AuthenticateAck,
-    Ping { id: Uuid, timestamp: i64 },
+    Ping {
+        id: Uuid,
+        timestamp: i64,
+    },
     KeepAlive,
     ConnectionCheckAck,
 }
@@ -256,13 +261,13 @@ impl<'a> Cursor<'a> {
         let mut num_read = 0u32;
         let mut result = 0u32;
         loop {
+            if num_read >= 5 {
+                return Err(ProtocolError::InvalidVarInt);
+            }
             let byte = self.read_u8()?;
             let value = (byte & 0x7F) as u32;
             result |= value << (7 * num_read);
             num_read += 1;
-            if num_read > 5 {
-                return Err(ProtocolError::InvalidVarInt);
-            }
             if (byte & 0x80) == 0 {
                 return Ok(result);
             }

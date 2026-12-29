@@ -163,7 +163,9 @@ impl PermissionChecker {
         }
 
         // 3. Offline safety check.
-        if self.offline_mode && input.is_unsafe_offline_command && !self.allow_unsafe_offline_commands
+        if self.offline_mode
+            && input.is_unsafe_offline_command
+            && !self.allow_unsafe_offline_commands
         {
             return GateDecision::DeniedUnsafeOffline;
         }

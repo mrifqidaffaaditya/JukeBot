@@ -22,3 +22,18 @@ address = "127.0.0.1:25565"
 auth = "offline"          # offline | microsoft
 username = "JukeBot"
 voice = true
+
+# Opsional: auto /login dan /register untuk server yang memakai plugin auth
+# (AuthMe, nLogin, LibreLogin, LoginSecurity, dll.).
+# Disarankan menyimpan password di environment variable (password_env), bukan di file.
+[servers.lokal.auth_plugin]
+enabled = false
+password_env = "JUKEBOT_AUTH_PASSWORD"
+# password = ""           # fallback opsional (jangan commit config.toml ke Git!)
+login_command = "/login {password}"
+register_command = "/register {password} {password}"
+auto_respond = true       # hanya merespons pesan sistem server (bukan chat pemain)
+send_on_spawn = false     # true = kirim login_command otomatis setelah spawn
+delay_ms = 1500
+max_attempts = 3
+cooldown_ms = 5000

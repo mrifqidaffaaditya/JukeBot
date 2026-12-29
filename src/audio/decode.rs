@@ -36,7 +36,10 @@ pub fn resolve_track_path(music_dir: &Path, requested_name: &str) -> Result<Path
     for component in rel.components() {
         match component {
             Component::Normal(_) => {}
-            Component::CurDir | Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+            Component::CurDir
+            | Component::ParentDir
+            | Component::RootDir
+            | Component::Prefix(_) => {
                 return Err(DecodeError::InvalidPath);
             }
         }

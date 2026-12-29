@@ -74,7 +74,10 @@ pub async fn run_voice_session(
     let mut last_keep_alive = Instant::now();
     let mut keep_alive_timeout = Duration::from_secs(15);
     let mut recv_buf = [0u8; 2560];
-    let mut handshake_tick = tokio::time::interval(Duration::from_secs(1));
+    let mut handshake_tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_secs(1),
+        Duration::from_secs(1),
+    );
     handshake_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {
@@ -218,12 +221,12 @@ pub async fn run_voice_session(
                                 let _ = socket.send(&dgram).await;
                             }
                         }
-                        VoiceConnectionState::Connected => {
-                            if last_keep_alive.elapsed() > keep_alive_timeout {
-                                warn!("Keep-alive SVC timeout; beralih ke state Backoff.");
-                                active_socket = None;
-                                voice_state.write().await.state = VoiceConnectionState::Backoff;
-                            }
+                        VoiceConnectionState::Connected
+                            if last_keep_alive.elapsed() > keep_alive_timeout =>
+                        {
+                            warn!("Keep-alive SVC timeout; beralih ke state Backoff.");
+                            active_socket = None;
+                            voice_state.write().await.state = VoiceConnectionState::Backoff;
                         }
                         _ => {}
                     }

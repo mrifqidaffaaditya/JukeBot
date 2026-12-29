@@ -183,7 +183,7 @@ impl AudioPlayer {
                         match stdout.read_exact(&mut pcm_buf).await {
                             Ok(_) => {
                                 let mut frame = [0i16; FRAME_SIZE];
-                                for (i, chunk) in pcm_buf.chunks_exact(2).enumerate() {
+                                for (i, chunk) in pcm_buf.as_chunks::<2>().0.iter().enumerate() {
                                     frame[i] = i16::from_le_bytes([chunk[0], chunk[1]]);
                                 }
                                 let vol = self.volume_percent.load(Ordering::Relaxed).min(100);

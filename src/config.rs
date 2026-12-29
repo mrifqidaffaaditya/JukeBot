@@ -33,6 +33,10 @@ pub struct AppConfig {
 
     #[serde(default)]
     pub allow_public_chat_commands: bool,
+    /// Opt-in fallback for servers whose /msg plugin formats whispers as SystemChat
+    /// (without sender_uuid). Default false (strict UUID-only authorization per PRD §6).
+    #[serde(default)]
+    pub allow_plugin_whisper_fallback: bool,
     #[serde(default)]
     pub allow_unsafe_offline_commands: bool,
     #[serde(default = "default_true")]
@@ -197,8 +201,11 @@ fn default_success_triggers() -> Vec<String> {
         "logged in!",
         "successfully registered",
         "berhasil login",
+        "login berhasil",
         "berhasil mendaftar",
         "berhasil register",
+        "register berhasil",
+        "daftar berhasil",
     ]
     .into_iter()
     .map(str::to_owned)

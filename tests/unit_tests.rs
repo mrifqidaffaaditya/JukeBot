@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use jukebot::assistant::commands::{BotParsedCommand, parse_command};
+use jukebot::assistant::commands::{BotParsedCommand, parse_command, parse_plugin_whisper};
 use jukebot::assistant::permission::{
     CommandGateInput, GateDecision, PermissionChecker, WorldPos, is_within_range,
 };
@@ -496,6 +496,24 @@ fn command_parser_rejects_ai_and_slash_say() {
     assert_eq!(parse_command("!", "!tts hello"), None);
     assert_eq!(parse_command("!", "!chat apa kabar"), None);
     assert_eq!(parse_command("!", "halo"), None);
+}
+
+#[test]
+fn parse_plugin_whisper_formats() {
+    assert_eq!(
+        parse_plugin_whisper(" ✉ [Mahasiswa] Daichi_keii → ᴍᴇ • !help"),
+        Some(("Daichi_keii".to_owned(), "!help".to_owned()))
+    );
+    assert_eq!(
+        parse_plugin_whisper("Daichi_keii -> me: !play song.mp3"),
+        Some(("Daichi_keii".to_owned(), "!play song.mp3".to_owned()))
+    );
+    assert_eq!(
+        parse_plugin_whisper("Daichi_keii whispers: !status"),
+        Some(("Daichi_keii".to_owned(), "!status".to_owned()))
+    );
+    assert_eq!(parse_plugin_whisper("ordinary chat message"), None);
+    assert_eq!(parse_plugin_whisper("bad!name → ᴍᴇ • !help"), None);
 }
 
 #[test]

@@ -90,7 +90,7 @@ pub mod azalea_runtime {
     use std::time::Instant;
 
     use crate::assistant::actions::{ActionContext, execute_command};
-    use crate::assistant::commands::parse_command;
+    use crate::assistant::commands::{parse_command, parse_plugin_whisper};
     use crate::assistant::permission::{CommandGateInput, PermissionChecker, WorldPos};
     use crate::audio::player::AudioCommand;
     use crate::bot::auth_plugin::{AuthPluginAction, AuthPluginHandler, AuthPluginStatus};
@@ -468,23 +468,39 @@ pub mod azalea_runtime {
                     _ => {}
                 },
                 Event::Chat(chat) => {
-                    let content = chat.content();
                     let is_whisper = chat.is_whisper();
+                    let full_text = chat.message().to_string();
                     // System/server messages (no sender UUID) may trigger automatic /login or /register.
                     if chat.sender_uuid().is_none() && !is_whisper {
-                        let full_text = chat.message().to_string();
-                        if handle_server_auth_text(&state, &bot, &full_text).await {
-                            return Ok(());
-                        }
+                        let _ = handle_server_auth_text(&state, &bot, &full_text).await;
                     }
 
-                    if !is_whisper && !state.config.allow_public_chat_commands {
-                        return Ok(());
-                    }
-                    // Authorization strictly requires verified sender UUID.
-                    let Some(sender_uuid) = chat.sender_uuid() else {
-                        return Ok(());
+                    // Resolve (sender_uuid, sender_name, command_text).
+                    let (sender_uuid, sender_name, content) = match chat.sender_uuid() {
+                        Some(uuid) => {
+                            if !is_whisper && !state.config.allow_public_chat_commands {
+                                return Ok(());
+                            }
+                            (uuid, chat.sender(), chat.content())
+                        }
+                        None if state.config.allow_plugin_whisper_fallback => {
+                            let Some((name, body)) = parse_plugin_whisper(&full_text) else {
+                                return Ok(());
+                            };
+                            let Ok(tab_list) = bot.tab_list() else {
+                                return Ok(());
+                            };
+                            let Some(entry) = tab_list
+                                .values()
+                                .find(|p| p.profile.name.eq_ignore_ascii_case(&name))
+                            else {
+                                return Ok(());
+                            };
+                            (entry.profile.uuid, Some(entry.profile.name.clone()), body)
+                        }
+                        None => return Ok(()),
                     };
+
                     let Some(parsed) = parse_command(&state.config.command_prefix, &content) else {
                         return Ok(());
                     };
@@ -505,12 +521,13 @@ pub mod azalea_runtime {
 
                     if !decision.is_allowed() {
                         // Fail-closed: never leak distance or coordinates.
+                        info!(cmd = parsed.name(), reason = ?decision, "Perintah ditolak");
                         return Ok(());
                     }
 
                     let ctx = ActionContext {
                         sender_uuid,
-                        sender_name: chat.sender(),
+                        sender_name: sender_name.clone(),
                         audio_tx: &state.audio_tx,
                         bot_cmd_tx: &state.bot_cmd_tx,
                         volume_percent: &state.volume_percent,
@@ -521,7 +538,7 @@ pub mod azalea_runtime {
                     };
 
                     if let Some(reply) = execute_command(parsed, ctx).await {
-                        if let Some(name) = chat.sender() {
+                        if let Some(name) = sender_name {
                             bot.chat(format!("/msg {name} {reply}"));
                         }
                     }

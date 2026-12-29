@@ -5,6 +5,7 @@ owners = ["00000000-0000-0000-0000-000000000000"]
 
 # Kontrol jalur dan jarak perintah (default: tidak global, fail-closed)
 allow_public_chat_commands = false
+allow_plugin_whisper_fallback = false  # true hanya jika plugin /msg server menghapus sender_uuid
 allow_unsafe_offline_commands = false  # gerak & !say di offline-mode mati secara default
 enforce_command_distance = true        # false hanya jika sengaja ingin perintah global
 command_max_distance = 16.0            # blok (Euclidean 3D), validasi: finite dan (0.0, 256.0]

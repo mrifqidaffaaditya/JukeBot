@@ -80,6 +80,42 @@ impl BotParsedCommand {
     }
 }
 
+/// Attempts to extract `(sender_username, message_body)` from a plugin-formatted
+/// incoming whisper delivered as SystemChat (where Minecraft does not include `sender_uuid`).
+///
+/// Supported formats include:
+/// - `✉ [Rank] Daichi_keii → ᴍᴇ • !help`
+/// - `Daichi_keii -> me: !help`
+/// - `Daichi_keii whispers: !help`
+///
+/// Only used when `allow_plugin_whisper_fallback = true` (default `false`).
+pub fn parse_plugin_whisper(input: &str) -> Option<(String, String)> {
+    let trimmed = input.trim();
+    for sep in [
+        "→ ᴍᴇ •",
+        "→ me •",
+        "→ ME •",
+        "-> me •",
+        "-> me:",
+        "whispers:",
+    ] {
+        if let Some((left, right)) = trimmed.split_once(sep) {
+            let username = left.split_whitespace().last()?.trim();
+            let body = right.trim();
+            if !username.is_empty()
+                && !body.is_empty()
+                && username.len() <= 16
+                && username
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                return Some((username.to_owned(), body.to_owned()));
+            }
+        }
+    }
+    None
+}
+
 /// Parses a chat/whisper message into a deterministic command if it starts with `prefix`.
 /// Returns `None` for non-commands, unknown commands (including any AI/LLM/TTS commands),
 /// or malformed arguments.

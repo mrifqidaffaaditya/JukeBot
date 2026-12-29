@@ -25,8 +25,10 @@ Bot musik & perintah deterministik berbasis Rust untuk server Minecraft Java den
 ## Prasyarat
 
 - Rust `nightly` (di-pin lewat `rust-toolchain.toml`, Edition 2024).
-- `ffmpeg` terpasang di `PATH` untuk decode audio lokal menjadi PCM 48 kHz mono.
-- `libopus-dev` & `pkg-config` (untuk feature `opus`).
+- Dependensi sistem (Ubuntu/Debian):
+  ```bash
+  sudo apt update && sudo apt install -y ffmpeg libopus-dev pkg-config cmake build-essential libssl-dev
+  ```
 - Akses git ke repository Azalea yang di-pin pada commit `6b579420f5e1c49ba507365bc11d8985aef2e0a6`.
 
 ## Instalasi & Build
@@ -34,16 +36,55 @@ Bot musik & perintah deterministik berbasis Rust untuk server Minecraft Java den
 ```bash
 cp config.example.toml config.toml
 # Edit config.toml: isi UUID owners, alamat server, mode auth, dan letakkan file audio di ./music
+# (config.toml sudah masuk .gitignore agar secret/password tidak ikut ter-push)
 
-# Build & test inti (protokol, kripto, audio scaling, parser, permission gate, mock UDP):
+# Check & test inti (protokol, kripto, audio scaling, parser, permission gate, auth plugin, mock UDP):
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test --all
 
 # Build penuh dengan integrasi Minecraft (Azalea) & encoder Opus:
 cargo build --release --features "minecraft,opus"
-./target/release/jukebot --config config.toml
 ```
+
+## Menjalankan Bot
+
+- **Tanpa plugin auth (`/login`/`/register`):**
+  ```bash
+  ./target/release/jukebot --config config.toml
+  ```
+- **Dengan plugin auth aktif (`auth_plugin.enabled = true`, disarankan pakai `password_env`):**
+  ```bash
+  JUKEBOT_AUTH_PASSWORD="password_bot_kamu" ./target/release/jukebot --config config.toml
+  ```
+
+## Konfigurasi Profil Server & Auth Plugin
+
+Nama bagian `[servers.<nama>]` (default `"lokal"`) hanyalah **label profil server** dan bebas diganti selama nilainya sama dengan `active`:
+
+```toml
+active = "myserver"
+
+[servers.myserver]
+address = "play.example.com:25565"
+auth = "offline"          # offline | microsoft
+username = "JukeBot"
+voice = true
+
+[servers.myserver.auth_plugin]
+enabled = true
+password_env = "JUKEBOT_AUTH_PASSWORD"
+# password = ""           # fallback opsional (config.toml sudah di-.gitignore)
+login_command = "/login {password}"
+register_command = "/register {password} {password}"
+auto_respond = true       # hanya merespons pesan sistem server (anti-spoof)
+send_on_spawn = false     # true = kirim login_command otomatis setelah spawn
+delay_ms = 1500
+max_attempts = 3
+cooldown_ms = 5000
+```
+
+> Password tidak pernah dicetak di log maupun output `Debug` (`<redacted>`).
 
 ## Deploy dengan Docker
 

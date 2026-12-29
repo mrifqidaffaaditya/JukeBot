@@ -80,7 +80,7 @@ async fn main() -> Result<()> {
     let voice_state = Arc::new(tokio::sync::RwLock::new(VoiceStateSnapshot::default()));
 
     let bot_config = config.clone();
-    let bot_handle = tokio::spawn(run_bot_loop(
+    let bot_future = run_bot_loop(
         bot_config,
         audio_tx,
         voice_tx,
@@ -91,7 +91,7 @@ async fn main() -> Result<()> {
         bot_state,
         voice_state,
         shutdown_rx,
-    ));
+    );
 
     tokio::select! {
         ctrl = tokio::signal::ctrl_c() => {
@@ -101,11 +101,10 @@ async fn main() -> Result<()> {
             info!("Sinyal shutdown diterima, keluar dengan rapi...");
             let _ = shutdown_tx.send(true);
         }
-        res = bot_handle => {
+        res = bot_future => {
             match res {
-                Ok(Ok(())) => info!("Loop bot selesai dengan rapi."),
-                Ok(Err(err)) => warn!(error = %err, "Loop bot berhenti dengan error."),
-                Err(err) => warn!(error = %err, "Task bot panic/dibatalkan."),
+                Ok(()) => info!("Loop bot selesai dengan rapi."),
+                Err(err) => warn!(error = %err, "Loop bot berhenti dengan error."),
             }
             let _ = shutdown_tx.send(true);
         }

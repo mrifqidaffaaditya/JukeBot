@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use tokio::sync::{RwLock, mpsc, watch};
+#[cfg(not(feature = "minecraft"))]
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -75,15 +76,13 @@ pub mod azalea_runtime {
     use std::collections::HashMap;
     use std::sync::Arc;
     use std::sync::atomic::AtomicU8;
-    use std::time::Duration;
 
     use anyhow::Result;
     use azalea::pathfinder::PathfinderClientExt;
     use azalea::pathfinder::goals::{BlockPosGoal, RadiusGoal};
     use azalea::prelude::*;
-    use azalea_core::identifier::Identifier;
-    use azalea_core::position::BlockPos;
-    use azalea_protocol::packets::game::{ClientboundGamePacket, ServerboundCustomPayload};
+    use azalea::protocol::packets::game::{ClientboundGamePacket, ServerboundCustomPayload};
+    use azalea::{BlockPos, Identifier};
     use tokio::sync::{RwLock, mpsc, watch};
     use tracing::{info, warn};
     use uuid::Uuid;
@@ -98,16 +97,14 @@ pub mod azalea_runtime {
     use crate::bot::{BotCommand, BotStateSnapshot, EntityLocation, reconnect_backoff_duration};
     use crate::config::{AppConfig, AuthMode};
     use crate::voice::protocol::{
-        CH_ADD_GROUP, CH_JOINED_GROUP, CH_LEAVE_GROUP, CH_REGISTER, CH_REMOVE_GROUP,
-        CH_REQUEST_SECRET, CH_SECRET, CH_SET_GROUP, COMPATIBILITY_VERSION_20, ClientGroup,
-        encode_join_group_payload, encode_register_payload, encode_request_secret_payload,
-        parse_add_group_payload, parse_joined_group_payload, parse_remove_group_payload,
-        parse_secret_payload,
+        CH_ADD_GROUP, CH_JOINED_GROUP, CH_REGISTER, CH_REMOVE_GROUP, CH_REQUEST_SECRET, CH_SECRET,
+        COMPATIBILITY_VERSION_20, ClientGroup, encode_register_payload,
+        encode_request_secret_payload, parse_add_group_payload, parse_joined_group_payload,
+        parse_remove_group_payload, parse_secret_payload,
     };
     use crate::voice::session::{VoiceCommand, VoiceStateSnapshot, run_voice_session};
 
-    #[derive(Clone)]
-    struct BotHandlerState {
+    struct BotHandlerInner {
         config: Arc<AppConfig>,
         permission: Arc<tokio::sync::Mutex<PermissionChecker>>,
         auth_plugin: Arc<tokio::sync::Mutex<AuthPluginHandler>>,
@@ -118,8 +115,12 @@ pub mod azalea_runtime {
         bot_state: Arc<RwLock<BotStateSnapshot>>,
         voice_state: Arc<RwLock<VoiceStateSnapshot>>,
         groups: Arc<RwLock<HashMap<Uuid, ClientGroup>>>,
+        active_client: Arc<RwLock<Option<Client>>>,
         server_host: String,
     }
+
+    #[derive(Clone, Default, Component)]
+    struct BotHandlerState(Option<Arc<BotHandlerInner>>);
 
     pub fn lookup_bot_location(client: &Client) -> Option<EntityLocation> {
         let pos = client.position().ok()?;
@@ -202,7 +203,95 @@ pub mod azalea_runtime {
         )));
 
         let groups = Arc::new(RwLock::new(HashMap::new()));
-        let state = BotHandlerState {
+        let active_client: Arc<RwLock<Option<Client>>> = Arc::new(RwLock::new(None));
+        let voice_task = tokio::spawn(run_voice_session(voice_rx, Arc::clone(&voice_state)));
+
+        let cmd_client = Arc::clone(&active_client);
+        let cmd_task = tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = shutdown_rx.changed() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                    cmd = bot_cmd_rx.recv() => {
+                        let Some(cmd) = cmd else { break; };
+                        let client_opt = cmd_client.read().await.clone();
+                        match cmd {
+                            BotCommand::Quit => {
+                                info!("Perintah !quit diterima; keluar dengan rapi.");
+                                std::process::exit(0);
+                            }
+                            BotCommand::Say(text) => {
+                                if let Some(client) = client_opt {
+                                    client.chat(text);
+                                }
+                            }
+                            BotCommand::Whisper { target, text } => {
+                                if let Some(client) = client_opt {
+                                    client.chat(format!("/msg {target} {text}"));
+                                }
+                            }
+                            BotCommand::Come(uuid) => {
+                                if let Some(client) = client_opt
+                                    && let Some(loc) = lookup_player_location(&client, uuid)
+                                {
+                                    let goal = RadiusGoal {
+                                        pos: BlockPos::new(
+                                            loc.pos.x.floor() as i32,
+                                            loc.pos.y.floor() as i32,
+                                            loc.pos.z.floor() as i32,
+                                        )
+                                        .center(),
+                                        radius: 2.0,
+                                    };
+                                    client.start_goto(goal);
+                                }
+                            }
+                            BotCommand::Follow(name) => {
+                                if let Some(client) = client_opt
+                                    && let Ok(tab_list) = client.tab_list()
+                                    && let Some(tab) = tab_list
+                                        .values()
+                                        .find(|p| p.profile.name.eq_ignore_ascii_case(&name))
+                                    && let Some(loc) =
+                                        lookup_player_location(&client, tab.profile.uuid)
+                                {
+                                    let goal = RadiusGoal {
+                                        pos: BlockPos::new(
+                                            loc.pos.x.floor() as i32,
+                                            loc.pos.y.floor() as i32,
+                                            loc.pos.z.floor() as i32,
+                                        )
+                                        .center(),
+                                        radius: 2.5,
+                                    };
+                                    client.start_goto(goal);
+                                }
+                            }
+                            BotCommand::Goto { x, y, z } => {
+                                if let Some(client) = client_opt {
+                                    client.start_goto(BlockPosGoal(BlockPos::new(x, y, z)));
+                                }
+                            }
+                            BotCommand::Halt => {
+                                if let Some(client) = client_opt {
+                                    client.stop_pathfinding();
+                                }
+                            }
+                            BotCommand::SendCustomPayload { channel, data } => {
+                                if let Some(client) = client_opt {
+                                    send_custom_payload(&client, &channel, data);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+
+        let state = BotHandlerState(Some(Arc::new(BotHandlerInner {
             config: Arc::new(config),
             permission,
             auth_plugin,
@@ -213,15 +302,17 @@ pub mod azalea_runtime {
             bot_state,
             voice_state,
             groups,
+            active_client,
             server_host,
-        };
-
-        // Keep voice_rx in a dedicated command pump task until SVC secret arrives.
-        let mut voice_rx_opt = Some(voice_rx);
+        })));
 
         let handle_event = move |bot: Client, event: Event, state: BotHandlerState| async move {
+            let Some(state) = state.0 else {
+                return Ok::<(), anyhow::Error>(());
+            };
             match event {
                 Event::Spawn => {
+                    *state.active_client.write().await = Some(bot.clone());
                     if let Some(loc) = lookup_bot_location(&bot) {
                         let mut st = state.bot_state.write().await;
                         st.connected = true;
@@ -425,31 +516,22 @@ pub mod azalea_runtime {
                 Event::Disconnect(reason) => {
                     let mut st = state.bot_state.write().await;
                     st.connected = false;
-                    warn!(reason = %reason, "Terputus dari server Minecraft.");
+                    warn!(reason = ?reason, "Terputus dari server Minecraft.");
                 }
                 _ => {}
             }
             Ok::<(), anyhow::Error>(())
         };
 
-        let _ = (voice_rx_opt.take(), &mut bot_cmd_rx, &mut shutdown_rx);
         let builder = ClientBuilder::new()
             .reconnect_after(reconnect_backoff_duration(0))
             .set_handler(handle_event)
             .set_state(state);
 
         let _ = builder.start(account, server.address.as_str()).await;
+        cmd_task.abort();
+        voice_task.abort();
         Ok(())
-    }
-
-    #[allow(dead_code)]
-    fn _unused_helpers(_: Duration, _: BlockPosGoal, _: RadiusGoal, _: BlockPos) {
-        let _ = (
-            CH_SET_GROUP,
-            CH_LEAVE_GROUP,
-            encode_join_group_payload,
-            run_voice_session,
-        );
     }
 }
 
@@ -464,7 +546,7 @@ pub async fn run_bot_loop(
     volume_percent: Arc<AtomicU8>,
     bot_state: Arc<RwLock<BotStateSnapshot>>,
     voice_state: Arc<RwLock<VoiceStateSnapshot>>,
-    mut shutdown_rx: watch::Receiver<bool>,
+    #[cfg_attr(feature = "minecraft", allow(unused_mut))] mut shutdown_rx: watch::Receiver<bool>,
 ) -> Result<()> {
     #[cfg(feature = "minecraft")]
     {

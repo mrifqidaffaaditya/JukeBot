@@ -33,6 +33,5 @@ azalea = { git = "https://github.com/azalea-rs/azalea", rev = "6b579420f5e1c49ba
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "test-util"] }
 
 [profile.release]
-lto = "thin"
-codegen-units = 1
+lto = false
 strip = true

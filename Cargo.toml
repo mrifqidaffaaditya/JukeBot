@@ -1,0 +1,38 @@
+[package]
+name = "jukebot"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Minecraft proximity music & deterministic command bot with Simple Voice Chat (no AI voice chat)"
+
+[features]
+default = []
+# Enable Azalea Minecraft client integration (requires Rust nightly + git access to pinned rev).
+minecraft = ["dep:azalea"]
+# Experimental protocol 21 module placeholder (not enabled by default; requires real server verification).
+svc-proto-21 = []
+
+[dependencies]
+anyhow = "1"
+aes-gcm = "0.10"
+bytes = "1"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "process", "signal", "io-util"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "v3", "serde"] }
+# Opus encoding for 48kHz mono 20ms frames (requires libopus or cmake build)
+opus = { version = "0.3", optional = true }
+# Azalea pinned to verified commit for Minecraft 26.4.1 (enabled via --features minecraft)
+azalea = { git = "https://github.com/azalea-rs/azalea", rev = "6b579420f5e1c49ba507365bc11d8985aef2e0a6", features = ["packet-event"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "test-util"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

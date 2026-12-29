@@ -1,0 +1,8 @@
+/target/
+config.toml
+music/*
+!music/.gitkeep
+*.log
+.env
+*.secret
+auth_cache/

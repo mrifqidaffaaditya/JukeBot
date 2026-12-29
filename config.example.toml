@@ -1,0 +1,24 @@
+active = "lokal"
+music_dir = "./music"
+command_prefix = "!"
+owners = ["00000000-0000-0000-0000-000000000000"]
+
+# Kontrol jalur dan jarak perintah (default: tidak global, fail-closed)
+allow_public_chat_commands = false
+allow_unsafe_offline_commands = false  # gerak & !say di offline-mode mati secara default
+enforce_command_distance = true        # false hanya jika sengaja ingin perintah global
+command_max_distance = 16.0            # blok (Euclidean 3D), validasi: finite dan (0.0, 256.0]
+owner_global_commands = []             # kosong = semua perintah wajib dekat bot; contoh: ["come", "stop", "quit"]
+allow_nearby_music_commands = false    # false = wajib UUID owners + dekat bot
+
+default_volume = 50                    # 0-100, berlaku untuk output sekitar bot / grup
+
+# Default audio: satu stream proximity bersama di sekitar posisi bot.
+# Gunakan perintah !join / !leave jika perlu masuk ke grup voice SVC.
+# Fitur AI voice chat (LLM, TTS, STT) dinonaktifkan dan tidak didukung di build ini.
+
+[servers.lokal]
+address = "127.0.0.1:25565"
+auth = "offline"          # offline | microsoft
+username = "JukeBot"
+voice = true

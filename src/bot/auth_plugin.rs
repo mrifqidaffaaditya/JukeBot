@@ -63,6 +63,7 @@ pub struct AuthPluginHandler {
     password: Option<String>,
     status: AuthPluginStatus,
     attempts: u32,
+    last_kind: Option<AuthPluginKind>,
     last_sent_at: Option<Instant>,
 }
 
@@ -83,6 +84,7 @@ impl AuthPluginHandler {
             password,
             status,
             attempts: 0,
+            last_kind: None,
             last_sent_at: None,
         }
     }
@@ -118,6 +120,7 @@ impl AuthPluginHandler {
         }
         self.status = AuthPluginStatus::Pending;
         self.attempts = 0;
+        self.last_kind = None;
         self.last_sent_at = None;
 
         if !self.config.send_on_spawn {
@@ -182,7 +185,8 @@ impl AuthPluginHandler {
             self.status = AuthPluginStatus::Failed;
             return AuthPluginAction::Failed("batas maksimum percobaan auth tercapai");
         }
-        if let Some(prev) = self.last_sent_at
+        if self.last_kind == Some(kind)
+            && let Some(prev) = self.last_sent_at
             && now.duration_since(prev) < Duration::from_millis(self.config.cooldown_ms)
         {
             return AuthPluginAction::None;
@@ -194,6 +198,7 @@ impl AuthPluginHandler {
         };
         let formatted = template.replace("{password}", password);
         self.attempts = self.attempts.saturating_add(1);
+        self.last_kind = Some(kind);
         self.last_sent_at = Some(now);
 
         AuthPluginAction::SendCommand {

@@ -623,17 +623,17 @@ fn auth_plugin_handler_login_register_spoof_protection_and_cooldown() {
         other => panic!("expected Register command, got {other:?}"),
     }
 
-    // Cooldown prevents immediate retry.
+    // Cooldown prevents immediate retry of the same kind.
     assert_eq!(
         handler.on_chat_message(
-            "Please login using /login <password>",
+            "Silakan register menggunakan /register <password>",
             true,
             t0 + Duration::from_secs(1)
         ),
         AuthPluginAction::None
     );
 
-    // After cooldown, login prompt triggers /login (attempt 2 of 2).
+    // Switching kind (e.g. server clarifies /login after /register) is not blocked by cooldown.
     match handler.on_chat_message(
         "Please login using /login <password>",
         true,

@@ -93,7 +93,7 @@ pub mod azalea_runtime {
     use crate::assistant::commands::parse_command;
     use crate::assistant::permission::{CommandGateInput, PermissionChecker, WorldPos};
     use crate::audio::player::AudioCommand;
-    use crate::bot::auth_plugin::{AuthPluginAction, AuthPluginHandler};
+    use crate::bot::auth_plugin::{AuthPluginAction, AuthPluginHandler, AuthPluginStatus};
     use crate::bot::{BotCommand, BotStateSnapshot, EntityLocation, reconnect_backoff_duration};
     use crate::config::{AppConfig, AuthMode};
     use crate::voice::protocol::{
@@ -158,6 +158,46 @@ pub mod azalea_runtime {
             identifier,
             data: data.into(),
         });
+    }
+
+    async fn handle_server_auth_text(state: &BotHandlerInner, bot: &Client, text: &str) -> bool {
+        let (is_pending, action) = {
+            let mut auth = state.auth_plugin.lock().await;
+            let pending = auth.is_enabled() && auth.status() == AuthPluginStatus::Pending;
+            let action = auth.on_chat_message(text, true, Instant::now());
+            (pending, action)
+        };
+        if is_pending && !text.trim().is_empty() {
+            info!(server_msg = %text, "Pesan server saat auth pending");
+        }
+        match action {
+            AuthPluginAction::SendCommand {
+                kind,
+                command,
+                delay,
+            } => {
+                let bot_clone = bot.clone();
+                info!(
+                    kind = kind.as_str(),
+                    delay_ms = delay.as_millis(),
+                    "Merespons prompt auth server (password disembunyikan)."
+                );
+                tokio::spawn(async move {
+                    tokio::time::sleep(delay).await;
+                    bot_clone.chat(command.expose());
+                });
+                true
+            }
+            AuthPluginAction::Authenticated => {
+                info!("Bot berhasil terautentikasi di plugin auth server.");
+                true
+            }
+            AuthPluginAction::Failed(reason) => {
+                warn!(reason = %reason, "Autentikasi plugin server gagal.");
+                true
+            }
+            AuthPluginAction::None => false,
+        }
     }
 
     pub async fn start_azalea_bot(
@@ -362,8 +402,16 @@ pub mod azalea_runtime {
                         info!("Fitur voice dinonaktifkan pada profil server aktif.");
                     }
                 }
-                Event::Packet(packet) => {
-                    if let ClientboundGamePacket::CustomPayload(cp) = packet.as_ref() {
+                Event::Packet(packet) => match packet.as_ref() {
+                    ClientboundGamePacket::SetTitleText(title) => {
+                        let text = title.text.to_string();
+                        let _ = handle_server_auth_text(&state, &bot, &text).await;
+                    }
+                    ClientboundGamePacket::SetSubtitleText(subtitle) => {
+                        let text = subtitle.text.to_string();
+                        let _ = handle_server_auth_text(&state, &bot, &text).await;
+                    }
+                    ClientboundGamePacket::CustomPayload(cp) => {
                         let id = cp.identifier.to_string();
                         if id == CH_SECRET {
                             match parse_secret_payload(&cp.data) {
@@ -417,44 +465,16 @@ pub mod azalea_runtime {
                             }
                         }
                     }
-                }
+                    _ => {}
+                },
                 Event::Chat(chat) => {
                     let content = chat.content();
                     let is_whisper = chat.is_whisper();
                     // System/server messages (no sender UUID) may trigger automatic /login or /register.
                     if chat.sender_uuid().is_none() && !is_whisper {
-                        let action = state.auth_plugin.lock().await.on_chat_message(
-                            &content,
-                            true,
-                            Instant::now(),
-                        );
-                        match action {
-                            AuthPluginAction::SendCommand {
-                                kind,
-                                command,
-                                delay,
-                            } => {
-                                let bot_clone = bot.clone();
-                                info!(
-                                    kind = kind.as_str(),
-                                    delay_ms = delay.as_millis(),
-                                    "Merespons prompt auth server (password disembunyikan)."
-                                );
-                                tokio::spawn(async move {
-                                    tokio::time::sleep(delay).await;
-                                    bot_clone.chat(command.expose());
-                                });
-                                return Ok(());
-                            }
-                            AuthPluginAction::Authenticated => {
-                                info!("Bot berhasil terautentikasi di plugin auth server.");
-                                return Ok(());
-                            }
-                            AuthPluginAction::Failed(reason) => {
-                                warn!(reason = %reason, "Autentikasi plugin server gagal.");
-                                return Ok(());
-                            }
-                            AuthPluginAction::None => {}
+                        let full_text = chat.message().to_string();
+                        if handle_server_auth_text(&state, &bot, &full_text).await {
+                            return Ok(());
                         }
                     }
 

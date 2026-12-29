@@ -158,9 +158,13 @@ fn default_login_triggers() -> Vec<String> {
         "/login",
         "/l ",
         "please login",
+        "use /login",
+        "login with",
         "silakan login",
         "silahkan login",
         "masukkan password",
+        "already registered",
+        "sudah terdaftar",
     ]
     .into_iter()
     .map(str::to_owned)
@@ -172,10 +176,14 @@ fn default_register_triggers() -> Vec<String> {
         "/register",
         "/reg ",
         "please register",
+        "use /register",
+        "register with",
         "silakan register",
         "silahkan register",
         "silakan daftar",
         "silahkan daftar",
+        "belum terdaftar",
+        "not registered",
     ]
     .into_iter()
     .map(str::to_owned)

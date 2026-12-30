@@ -309,7 +309,7 @@ impl AppConfig {
         // Validate owner_global_commands against known deterministic commands only.
         let allowed_cmd_names: HashSet<&'static str> = [
             "help", "status", "ping", "play", "queue", "skip", "pause", "resume", "stop", "vol",
-            "join", "leave", "come", "follow", "goto", "halt", "say", "quit",
+            "loop", "join", "leave", "come", "follow", "goto", "halt", "say", "quit",
         ]
         .into_iter()
         .collect();

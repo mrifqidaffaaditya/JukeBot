@@ -6,7 +6,7 @@ use jukebot::assistant::permission::{
     CommandGateInput, GateDecision, PermissionChecker, WorldPos, is_within_range,
 };
 use jukebot::audio::decode::resolve_track_path;
-use jukebot::audio::player::scale_frame_volume;
+use jukebot::audio::player::{LoopMode, scale_frame_volume};
 use jukebot::bot::auth_plugin::{
     AuthPluginAction, AuthPluginHandler, AuthPluginKind, AuthPluginStatus,
 };
@@ -496,6 +496,24 @@ fn command_parser_rejects_ai_and_slash_say() {
     assert_eq!(parse_command("!", "!tts hello"), None);
     assert_eq!(parse_command("!", "!chat apa kabar"), None);
     assert_eq!(parse_command("!", "halo"), None);
+    assert_eq!(
+        parse_command("!", "!loop"),
+        Some(BotParsedCommand::Loop(None))
+    );
+    assert_eq!(
+        parse_command("!", "!loop track"),
+        Some(BotParsedCommand::Loop(Some(LoopMode::Track)))
+    );
+    assert_eq!(
+        parse_command("!", "!loop queue"),
+        Some(BotParsedCommand::Loop(Some(LoopMode::Queue)))
+    );
+    assert_eq!(
+        parse_command("!", "!loop off"),
+        Some(BotParsedCommand::Loop(Some(LoopMode::Off)))
+    );
+    assert_eq!(parse_command("!", "!loop invalid"), None);
+    assert!(!BotParsedCommand::Loop(None).is_music_command());
 }
 
 #[test]

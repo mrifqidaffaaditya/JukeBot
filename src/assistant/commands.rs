@@ -1,3 +1,5 @@
+use crate::audio::player::LoopMode;
+
 /// Deterministic prefix-based commands supported by JukeBot.
 ///
 /// Explicitly NO AI voice chat commands (`!ask`, `!tts`, natural language, etc.).
@@ -13,6 +15,7 @@ pub enum BotParsedCommand {
     Resume,
     Stop,
     Vol(u8),
+    Loop(Option<LoopMode>),
     Join {
         group: String,
         password: Option<String>,
@@ -44,6 +47,7 @@ impl BotParsedCommand {
             Self::Resume => "resume",
             Self::Stop => "stop",
             Self::Vol(_) => "vol",
+            Self::Loop(_) => "loop",
             Self::Join { .. } => "join",
             Self::Leave => "leave",
             Self::Come => "come",
@@ -157,6 +161,23 @@ pub fn parse_command(prefix: &str, input: &str) -> Option<BotParsedCommand> {
                 return None;
             }
             Some(BotParsedCommand::Vol(vol))
+        }
+        "loop" => {
+            let mode = match parts.next() {
+                None => None,
+                Some(arg) => {
+                    if parts.next().is_some() {
+                        return None;
+                    }
+                    match arg.to_ascii_lowercase().as_str() {
+                        "on" | "track" | "1" => Some(LoopMode::Track),
+                        "queue" | "all" => Some(LoopMode::Queue),
+                        "off" | "0" => Some(LoopMode::Off),
+                        _ => return None,
+                    }
+                }
+            };
+            Some(BotParsedCommand::Loop(mode))
         }
         "join" => {
             let group = parts.next()?.to_owned();

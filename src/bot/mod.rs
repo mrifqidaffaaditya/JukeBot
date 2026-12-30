@@ -525,9 +525,11 @@ pub mod azalea_runtime {
                         return Ok(());
                     }
 
+                    let is_owner = state.config.owner_set().contains(&sender_uuid);
                     let ctx = ActionContext {
                         sender_uuid,
                         sender_name: sender_name.clone(),
+                        is_owner,
                         audio_tx: &state.audio_tx,
                         bot_cmd_tx: &state.bot_cmd_tx,
                         volume_percent: &state.volume_percent,

@@ -6,7 +6,7 @@ use tokio::sync::{RwLock, mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::assistant::commands::BotParsedCommand;
-use crate::audio::player::AudioCommand;
+use crate::audio::player::{AudioCommand, LoopMode};
 use crate::bot::{BotCommand, BotStateSnapshot};
 use crate::voice::protocol::ClientGroup;
 use crate::voice::session::VoiceStateSnapshot;
@@ -14,6 +14,7 @@ use crate::voice::session::VoiceStateSnapshot;
 pub struct ActionContext<'a> {
     pub sender_uuid: Uuid,
     pub sender_name: Option<String>,
+    pub is_owner: bool,
     pub audio_tx: &'a mpsc::Sender<AudioCommand>,
     pub bot_cmd_tx: &'a mpsc::Sender<BotCommand>,
     pub volume_percent: &'a Arc<AtomicU8>,
@@ -24,12 +25,25 @@ pub struct ActionContext<'a> {
     pub bot_client: Option<&'a azalea::Client>,
 }
 
+async fn is_loop_locked_for_non_owner(ctx: &ActionContext<'_>) -> bool {
+    if ctx.is_owner {
+        return false;
+    }
+    let (tx, rx) = oneshot::channel();
+    if ctx.audio_tx.send(AudioCommand::Snapshot(tx)).await.is_err() {
+        return false;
+    }
+    rx.await
+        .map(|snap| snap.loop_mode != LoopMode::Off)
+        .unwrap_or(false)
+}
+
 /// Executes a parsed, already-authorized deterministic command.
 /// Never leaks sensitive coordinates when returning status from a remote owner command.
 pub async fn execute_command(cmd: BotParsedCommand, ctx: ActionContext<'_>) -> Option<String> {
     match cmd {
         BotParsedCommand::Help => Some(
-            "Perintah: !help !status !ping !play <file> !queue !skip !pause !resume !stop !vol <0-100> !join <grup> [pw] !leave !come !follow <player> !goto x y z !halt !say <teks> !quit"
+            "Perintah: !help !status !ping !play <file> !queue !skip !pause !resume !stop !vol <0-100> !loop [track|queue|off] !join <grup> [pw] !leave !come !follow <player> !goto x y z !halt !say <teks> !quit"
                 .to_owned(),
         ),
         BotParsedCommand::Ping => Some("pong".to_owned()),
@@ -40,10 +54,11 @@ pub async fn execute_command(cmd: BotParsedCommand, ctx: ActionContext<'_>) -> O
             let _ = ctx.audio_tx.send(AudioCommand::Snapshot(tx)).await;
             let audio_info = match rx.await {
                 Ok(snap) => format!(
-                    "audio={} track={} vol={}% queue={}",
+                    "audio={} track={} vol={}% loop={} queue={}",
                     snap.state.as_str(),
                     snap.current_track.as_deref().unwrap_or("-"),
                     snap.volume,
+                    snap.loop_mode.as_str(),
                     snap.queue.len()
                 ),
                 Err(_) => "audio=unknown".to_owned(),
@@ -57,6 +72,9 @@ pub async fn execute_command(cmd: BotParsedCommand, ctx: ActionContext<'_>) -> O
             ))
         }
         BotParsedCommand::Play(name) => {
+            if is_loop_locked_for_non_owner(&ctx).await {
+                return Some("Musik sedang dikunci dalam mode loop oleh owner.".to_owned());
+            }
             let (tx, rx) = oneshot::channel();
             if ctx
                 .audio_tx
@@ -78,7 +96,10 @@ pub async fn execute_command(cmd: BotParsedCommand, ctx: ActionContext<'_>) -> O
             match rx.await {
                 Ok(snap) => {
                     if snap.queue.is_empty() && snap.current_track.is_none() {
-                        Some("Antrean kosong.".to_owned())
+                        Some(format!(
+                            "Antrean kosong (loop={}).",
+                            snap.loop_mode.as_str()
+                        ))
                     } else {
                         let now = snap.current_track.as_deref().unwrap_or("-");
                         let list = if snap.queue.is_empty() {
@@ -86,33 +107,66 @@ pub async fn execute_command(cmd: BotParsedCommand, ctx: ActionContext<'_>) -> O
                         } else {
                             snap.queue.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
                         };
-                        Some(format!("Sedang diputar: {now} | Berikutnya: {list}"))
+                        Some(format!(
+                            "Sedang diputar: {now} | Loop: {} | Berikutnya: {list}",
+                            snap.loop_mode.as_str()
+                        ))
                     }
                 }
                 Err(_) => Some("Gagal membaca antrean.".to_owned()),
             }
         }
         BotParsedCommand::Skip => {
+            if is_loop_locked_for_non_owner(&ctx).await {
+                return Some("Musik sedang dikunci dalam mode loop oleh owner.".to_owned());
+            }
             let _ = ctx.audio_tx.send(AudioCommand::Skip).await;
             Some("Lagu dilewati.".to_owned())
         }
         BotParsedCommand::Pause => {
+            if is_loop_locked_for_non_owner(&ctx).await {
+                return Some("Musik sedang dikunci dalam mode loop oleh owner.".to_owned());
+            }
             let _ = ctx.audio_tx.send(AudioCommand::Pause).await;
             Some("Pemutaran dijeda.".to_owned())
         }
         BotParsedCommand::Resume => {
+            if is_loop_locked_for_non_owner(&ctx).await {
+                return Some("Musik sedang dikunci dalam mode loop oleh owner.".to_owned());
+            }
             let _ = ctx.audio_tx.send(AudioCommand::Resume).await;
             Some("Pemutaran dilanjutkan.".to_owned())
         }
         BotParsedCommand::Stop => {
+            if is_loop_locked_for_non_owner(&ctx).await {
+                return Some("Musik sedang dikunci dalam mode loop oleh owner.".to_owned());
+            }
             let _ = ctx.audio_tx.send(AudioCommand::Stop).await;
             Some("Pemutaran dihentikan dan antrean dibersihkan.".to_owned())
         }
         BotParsedCommand::Vol(vol) => {
+            if is_loop_locked_for_non_owner(&ctx).await {
+                return Some("Musik sedang dikunci dalam mode loop oleh owner.".to_owned());
+            }
             let clamped = vol.min(100);
             ctx.volume_percent.store(clamped, Ordering::Relaxed);
             let _ = ctx.audio_tx.send(AudioCommand::SetVolume(clamped)).await;
             Some(format!("Volume diatur ke {clamped}%."))
+        }
+        BotParsedCommand::Loop(mode) => {
+            let (tx, rx) = oneshot::channel();
+            if ctx
+                .audio_tx
+                .send(AudioCommand::SetLoop { mode, reply: tx })
+                .await
+                .is_err()
+            {
+                return Some("Audio player tidak aktif.".to_owned());
+            }
+            match rx.await {
+                Ok(new_mode) => Some(format!("Mode loop diatur ke: {}.", new_mode.as_str())),
+                Err(_) => Some("Gagal mengatur mode loop.".to_owned()),
+            }
         }
         BotParsedCommand::Join { group, password } => {
             let found = {

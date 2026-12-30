@@ -31,12 +31,31 @@ impl PlaybackState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LoopMode {
+    #[default]
+    Off,
+    Track,
+    Queue,
+}
+
+impl LoopMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Track => "track",
+            Self::Queue => "queue",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct AudioSnapshot {
     pub state: PlaybackState,
     pub current_track: Option<String>,
     pub queue: Vec<String>,
     pub volume: u8,
+    pub loop_mode: LoopMode,
 }
 
 #[derive(Debug)]
@@ -50,6 +69,10 @@ pub enum AudioCommand {
     Resume,
     Stop,
     SetVolume(u8),
+    SetLoop {
+        mode: Option<LoopMode>,
+        reply: oneshot::Sender<LoopMode>,
+    },
     Snapshot(oneshot::Sender<AudioSnapshot>),
 }
 
@@ -113,8 +136,9 @@ pub struct AudioPlayer {
     volume_percent: Arc<AtomicU8>,
     voice_tx: mpsc::Sender<VoiceCommand>,
     queue: VecDeque<(String, PathBuf)>,
-    current_track: Option<String>,
+    current_track: Option<(String, PathBuf)>,
     state: PlaybackState,
+    loop_mode: LoopMode,
     seq: i64,
 }
 
@@ -131,6 +155,7 @@ impl AudioPlayer {
             queue: VecDeque::new(),
             current_track: None,
             state: PlaybackState::Stopped,
+            loop_mode: LoopMode::Off,
             seq: 0,
         }
     }
@@ -138,9 +163,10 @@ impl AudioPlayer {
     fn snapshot(&self) -> AudioSnapshot {
         AudioSnapshot {
             state: self.state,
-            current_track: self.current_track.clone(),
+            current_track: self.current_track.as_ref().map(|(name, _)| name.clone()),
             queue: self.queue.iter().map(|(name, _)| name.clone()).collect(),
             volume: self.volume_percent.load(Ordering::Relaxed).min(100),
+            loop_mode: self.loop_mode,
         }
     }
 
@@ -251,7 +277,12 @@ impl AudioPlayer {
                 }
             }
             AudioCommand::Skip => {
-                self.finish_current_track(active_child, active_stdout).await;
+                if self.loop_mode == LoopMode::Queue
+                    && let Some(track) = self.current_track.clone()
+                {
+                    self.queue.push_back(track);
+                }
+                self.stop_current(active_child, active_stdout).await;
                 self.start_next_if_available(active_child, active_stdout);
             }
             AudioCommand::Pause => {
@@ -273,10 +304,23 @@ impl AudioPlayer {
             }
             AudioCommand::Stop => {
                 self.queue.clear();
+                self.loop_mode = LoopMode::Off;
                 self.stop_current(active_child, active_stdout).await;
             }
             AudioCommand::SetVolume(vol) => {
                 self.volume_percent.store(vol.min(100), Ordering::Relaxed);
+            }
+            AudioCommand::SetLoop { mode, reply } => {
+                let next = match mode {
+                    Some(m) => m,
+                    None => match self.loop_mode {
+                        LoopMode::Off => LoopMode::Track,
+                        LoopMode::Track | LoopMode::Queue => LoopMode::Off,
+                    },
+                };
+                self.loop_mode = next;
+                info!(loop_mode = next.as_str(), "Mode loop diperbarui");
+                let _ = reply.send(next);
             }
             AudioCommand::Snapshot(reply) => {
                 let _ = reply.send(self.snapshot());
@@ -309,6 +353,13 @@ impl AudioPlayer {
         active_child: &mut Option<tokio::process::Child>,
         active_stdout: &mut Option<tokio::process::ChildStdout>,
     ) {
+        if let Some(track) = self.current_track.clone() {
+            match self.loop_mode {
+                LoopMode::Track => self.queue.push_front(track),
+                LoopMode::Queue => self.queue.push_back(track),
+                LoopMode::Off => {}
+            }
+        }
         self.stop_current(active_child, active_stdout).await;
     }
 
@@ -322,7 +373,7 @@ impl AudioPlayer {
                 Ok(mut child) => {
                     if let Some(stdout) = child.stdout.take() {
                         info!(track = %name, "Memulai pemutaran audio proximity bersama");
-                        self.current_track = Some(name);
+                        self.current_track = Some((name, path));
                         self.state = PlaybackState::Playing;
                         *active_stdout = Some(stdout);
                         *active_child = Some(child);

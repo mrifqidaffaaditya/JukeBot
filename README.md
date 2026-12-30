@@ -57,6 +57,11 @@ cargo build --release --features "minecraft,opus"
   ```bash
   JUKEBOT_AUTH_PASSWORD="password_bot_kamu" ./target/release/jukebot --config config.toml
   ```
+- **Menjalankan di background dengan PM2 ([ecosystem.config.cjs](file:///home/aditya/project/JukeBot/ecosystem.config.cjs)):**
+  ```bash
+  pm2 start ecosystem.config.cjs
+  pm2 logs jukebot
+  ```
 
 ## Konfigurasi Profil Server & Auth Plugin
 
@@ -103,8 +108,9 @@ Prefix default `!`, diterima dari whisper (atau chat publik jika `allow_public_c
 | Perintah | Fungsi | Terpengaruh `allow_nearby_music_commands` |
 |---|---|---|
 | `!help`, `!status`, `!ping` | Info, status bot/voice, mode distribusi (`proximity` / grup), volume & antrean | Tidak (khusus `owners`) |
-| `!play <nama>`, `!queue`, `!skip`, `!pause`, `!resume`, `!stop` | Kendali antrean musik bersama | Ya (jika diaktifkan) |
-| `!vol <0-100>` | Atur volume output (berlaku untuk semua pendengar) | Ya (jika diaktifkan) |
+| `!play <nama>`, `!queue`, `!skip`, `!pause`, `!resume`, `!stop` | Kendali antrean musik bersama | Ya (jika diaktifkan; **terkunci saat mode `!loop` aktif**) |
+| `!vol <0-100>` | Atur volume output (berlaku untuk semua pendengar) | Ya (jika diaktifkan; **terkunci saat mode `!loop` aktif**) |
+| `!loop [track\|queue\|off]` | Ulang lagu/antrean terus-menerus & kunci kontrol dari non-owner | Tidak (khusus `owners`) |
 | `!join <grup> [password]`, `!leave` | Masuk/keluar grup voice SVC | Tidak (khusus `owners`) |
 | `!come`, `!follow <player>`, `!goto x y z`, `!halt` | Gerak pathfinder (ikut memindahkan pusat suara proximity) | Tidak (khusus `owners`) |
 | `!say <teks>` | Kirim chat teks (menolak teks berawalan `/`) | Tidak (khusus `owners`) |
